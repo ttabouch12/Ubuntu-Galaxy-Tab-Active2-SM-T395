@@ -8,7 +8,7 @@ import json, os, re, subprocess, time
 
 RUN, VAR = '/run/gta2', '/var/lib/gta2'
 LIVE, STATE, TRIGGER = RUN + '/netmon.json', VAR + '/netmon.json', RUN + '/speedtest.now'
-SPEED_EVERY = 900  # every 15 min (only while Ethernet is up)
+SPEED_EVERY = 1800  # every 30 min (only while Ethernet is up)
 def wired():  # auto test only on Ethernet: heavy load can crash the Wi-Fi firmware
     import glob
     return any(open(p).read().strip() == "up" for p in glob.glob("/sys/class/net/e*/operstate"))
@@ -84,7 +84,7 @@ while True:
     for h in PUBLIC:
         lat[h] = ping(h)
     online = any(lat[h] is not None for h in PUBLIC)
-    fails = 0 if online else fails + 1
+    fails = 0 if online else (fails if time.time() - last_speed < 20 else fails + 1)   # link is busy right after a speed test
     if fails >= 5 and down_since is None:   # ~10 s without any answer
         down_since = int(now)
     if online and down_since is not None:
@@ -115,7 +115,8 @@ while True:
         st['speed'].append(speedtest()); st['speed'] = st['speed'][-96:]
         last_speed = time.time()
 
-    live = {'now': int(now), 'online': online and down_since is None, 'down_since': down_since, 'lat': lat,
+    live = {'now': int(now), 'online': fails < 3 and down_since is None,   # 3 lost rounds (~6 s) before the tile says offline
+             'down_since': down_since, 'lat': lat,
             'rate': rate, 'rx_total': rx, 'tx_total': tx, 'speed': st['speed'][-96:], 'outages': st['outages'][-10:],
             'hist': [x for x in st['lat'] if x[0] > now - 3 * 3600][::6],
             'tgt_names': ['router'] + list(PUBLIC), 'tgt': st['tgt']}

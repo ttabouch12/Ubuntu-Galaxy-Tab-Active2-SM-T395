@@ -91,7 +91,7 @@ Window {
         readonly property bool numeric: /^-?[0-9]+(\.[0-9]+)?$/.test(val)
         readonly property int dec: numeric ? (val.split(".")[1] || "").length : 0
         property real shown: numeric ? parseFloat(val) : 0
-        Behavior on shown { NumberAnimation { duration: 700; easing.type: Easing.OutCubic } }
+        // no number glide: re-laying out the digits every frame cost 2-4 ms per tile and caused dropped frames
         Behavior on color { ColorAnimation { duration: 900; easing.type: Easing.InOutQuad } }
         signal clicked()
         property string tgroup: ""
@@ -331,17 +331,18 @@ Window {
     property var ctrRows: []
     property var aboutRows: []
     property var latPts: []
+    property real chartT: 0
     function load() {
         if (busy) { retry.start(); return }
         req("GET", "http://127.0.0.1:8088/api", undefined, function (s, d) {
             if (!d) { setT("net", "–", "", "tablet service unreachable", "offline", null, "#b91d47"); return }
-            if (win.busy) { win.pendApi = d; return }
+            if (win.busy || pv.currentIndex !== 0) { win.pendApi = d; return }
             applyApi(d)
         });
     }
     function applyApi(d) {
             liveTiles(d);
-            var n = d.net || {}, r = d.router || {}, sp = (n.speed || []).filter(function (x) { return x.down != null }), last = sp[sp.length - 1], p = d.pihole, m = d.mem || [0, 1], b = d.battery, ni = d.netinfo || {};
+            win.lockApi = d; var n = d.net || {}, r = d.router || {}, sp = (n.speed || []).filter(function (x) { return x.down != null }), last = sp[sp.length - 1], p = d.pihole, m = d.mem || [0, 1], b = d.battery, ni = d.netinfo || {};
             setT("sp", last ? f(last.down) : "–", last ? "↓" : "", last ? "↑ " + f(last.up) + " Mbit/s\n" + ago(last.t) : "every 15 min\non Ethernet", "speed test · tap", null);
             setT("dev", r.ok ? f(r.clients) : "–", "", r.ok ? "router up " + dur(r.uptime) : "no router data", "devices", null);
             if (p) { setT("ph", f(p.percent, 1), "%", f(p.blocked) + " blocked", "pi-hole", p.percent); setT("phq", f(p.total), "", f(p.clients) + " clients", "dns queries", null) }
@@ -362,6 +363,9 @@ Window {
             var cs = d.containers || [];
             setT("ctr", "" + cs.length, d.docker_total != null ? "/ " + d.docker_total : "", cs.slice(0, 2).map(function (c) { return c.name }).join("\n"), "containers", null);
             clock();
+            Qt.callLater(win.applyRows, d, ifs, w, ni, r, ip, cs, n)
+    }
+    function applyRows(d, ifs, w, ni, r, ip, cs, n) {
             var rows = ifs.map(function (i) { return [i.name + " · " + i.kind + (i.speed ? " · " + i.speed + " Mbit" : ""), (i.ip || "no address") + " · ↓" + gb(i.rx) + " ↑" + gb(i.tx)] });
             if (w) rows.push(["wi-fi", w.ssid + " · " + w.signal + "% · " + w.freq + " · " + w.rate]);
             rows.push(["gateway", ni.gw || "–"]);
@@ -373,13 +377,15 @@ Window {
             var ab = [["name", d.host], ["kernel", d.kernel || ""], ["uptime", dur(d.uptime)], ["load", (d.load || []).join(" ")]];
             if (JSON.stringify(ab) !== JSON.stringify(aboutRows)) aboutRows = ab;
             var h = (n.hist || []).map(function (x) { return x[1] }).filter(function (x) { return x != null });
-            if (h.length > 1 && JSON.stringify(h) !== JSON.stringify(latPts)) { latPts = h; chart.requestPaint() }
+            if (h.length > 1 && Date.now() - win.chartT > 60000) { win.chartT = Date.now(); latPts = h; chart.requestPaint() }
     }
-    function live() { if (busy) return; req("GET", "http://127.0.0.1:8088/live", undefined, function (s, d) { if (!d) return; if (win.busy) win.pendLive = d; else liveTiles(d) }) }
+    function live() { if (busy || pv.currentIndex !== 0) return; req("GET", "http://127.0.0.1:8088/live", undefined, function (s, d) { if (!d) return; if (win.busy || pv.currentIndex !== 0) win.pendLive = d; else liveTiles(d) }) }
     property var pendLive: null
+    property real idleSince: 0
+    onBusyChanged: if (!busy) idleSince = Date.now()
     property var pendApi: null
     Timer { interval: 150; repeat: true; running: win.pendLive !== null || win.pendApi !== null
-        onTriggered: { if (win.busy) return; if (win.pendApi) { var a = win.pendApi; win.pendApi = null; win.applyApi(a) } else if (win.pendLive) { var l = win.pendLive; win.pendLive = null; win.liveTiles(l) } } }
+        onTriggered: { if (win.busy || pv.currentIndex !== 0 || Date.now() - win.idleSince < 400) return; if (win.pendApi) { var a = win.pendApi; win.pendApi = null; win.applyApi(a) } else if (win.pendLive) { var l = win.pendLive; win.pendLive = null; win.liveTiles(l) } } }
     Timer { id: retry; interval: 500; onTriggered: win.load() }
     Timer { interval: 10000; running: true; repeat: true; onTriggered: win.load() }
     Timer { interval: 2000; running: true; repeat: true; onTriggered: win.live() }
@@ -390,7 +396,7 @@ Window {
     Timer { interval: 400; running: true; repeat: true
         onTriggered: { var x = new XMLHttpRequest(); x.onreadystatechange = function () {
             if (x.readyState !== XMLHttpRequest.DONE) return; var c = (x.responseText || "").trim();
-            if (c !== "" && c !== win.lastCmd) { var first = win.lastCmd === ""; win.lastCmd = c; if (!first) win.goHome() } };
+            if (c !== "" && c !== win.lastCmd) { var first = win.lastCmd === ""; win.lastCmd = c; if (!first) { if (c.indexOf("lock") === 0) win.lockNow(); else win.goHome() } } };
             x.open("GET", "file:///tmp/gta2-home.cmd"); x.send() } }
     function goHome() { splashHide(); unflip(); loadApps(); closeDetail(); closeSub(); chooserBox.visible = false; pv.currentIndex = 0; pages.forEach(function (p) { p.contentY = 0 }); win.ctl("kbd_hide") }
     Shortcut { sequences: ["Esc", "Back"]; onActivated: { if (ctxBox.visible) ctxBox.visible = false; else if (chooserBox.visible) chooserBox.visible = false; else if (sub.open) win.closeSub(); else if (det.open) win.closeDetail(); else pv.currentIndex = 0 } }
@@ -421,7 +427,7 @@ Window {
         highlightRangeMode: ListView.StrictlyEnforceRange; highlightMoveDuration: 260; highlightMoveVelocity: -1
         boundsBehavior: Flickable.StopAtBounds; flickDeceleration: 4000; maximumFlickVelocity: 6000
         cacheBuffer: 10000
-        onCurrentIndexChanged: { if (currentIndex === 1) win.turn("apps", true); else if (currentIndex === 3 && !sub.open) win.turn("set", true) }
+        onCurrentIndexChanged: win.unflip()   // pivot change: plain smooth slide, no tile turnstile
         model: ObjectModel {
             // ---- HOME
             Flickable { id: pHome; width: pv.width; height: pv.height; contentHeight: homeCol.height + 60; flickableDirection: Flickable.VerticalFlick; clip: true; pressDelay: 0; flickDeceleration: 1500; maximumFlickVelocity: 4000
@@ -447,7 +453,7 @@ Window {
                 Column { id: appsCol; x: win.pad; width: pv.width - 2 * win.pad
                     Flow { width: parent.width; spacing: win.gap
                         Repeater { model: [["files", "#1e7145", "▤", "/#/files"], ["app store", "#2d89ef", "⇣", "/#/"], ["casaos", "#2b5797", "⌂", "/"], ["pi-hole", "#9f00a7", "⛨", ":8083/admin/"],
-                                           ["portainer", "#00aba9", "▣", ":9000/"], ["terminal", "#1d1d1d", "›_", "!terminal"], ["keyboard", "#555555", "⌨", "!keyboard"], ["classic panel", "#7e3878", "☰", ":8090/"],
+                                           ["portainer", "#00aba9", "▣", ":9000/"], ["terminal", "#1d1d1d", "›_", "!terminal"], ["keyboard", "#555555", "⌨", "!keyboard"],
                                            ["desktop", "#2b5797", "▭", "!desktop"], ["store", "#1e7145", "✚", "!store"], ["youtube", "#b91d47", "▶", "!youtube"]]
                             Tile { tgroup: "apps"; color: modelData[1]; icon: modelData[2]; name: modelData[0]
                                    onClicked: { var u = modelData[3];
@@ -624,7 +630,7 @@ Window {
     readonly property var sections: [["wi-fi", "networks, connect, forget"], ["hotspot & tether", "share the connection"], ["vpn", "tailscale, wireguard"],
         ["bluetooth", "devices, pairing"], ["display", "brightness, screen timeout"], ["battery", "charge limit for 24/7 use"], ["performance", "cpu governor, max clock, throttling"],
         ["file sharing", "SMB / SFTP for the NAS share"], ["remote access", "ssh"], ["date & time", "time zone, network time"], ["device", "name, login password"],
-        ["updates", "ubuntu packages, free space"], ["interface", "home screen, classic launcher, restart"], ["storage", "external drive for apps"], ["power", "restart, shut down"], ["about", "credits, versions, thank you"]]
+        ["updates", "ubuntu packages, free space"], ["interface", "restart the interface"], ["storage", "external drive for apps"], ["power", "restart, shut down"], ["about", "credits, versions, thank you"]]
     property var st: ({})
     property int subIndex: -1
     function openSub(i) {
@@ -810,9 +816,6 @@ Window {
         } }
     Component { id: uiC
         Column { spacing: 6; width: parent ? parent.width : 600
-            Note { text: "This Metro home is the default. The web version (same content, also used on your PC at :8088) and the old Tk launcher are still there." }
-            Toggle { label: "Web home"; hint: "use the browser version on this screen"; on: false; onToggled: (v) => { if (v) win.confirm("Switch this screen to the web home?", function () { win.ctl("webhome", "on") }) } }
-            Toggle { label: "Classic launcher"; hint: "old Tk home screen"; on: false; onToggled: (v) => { if (v) win.confirm("Switch to the classic launcher?", function () { win.ctl("classic", "on") }) } }
             Btn { text: "restart interface"; onClicked: win.ctl("restart-ui") }
         } }
     // ---- storage: external drive for apps (gta2store.py via /ctl)
@@ -949,4 +952,52 @@ Window {
     onFrameSwapped: { var t = Date.now(), dt = t - lastSwap; lastSwap = t; if (dt > 0 && dt < 200) { frames++; motionMs += dt; if (dt > 25) jank++ } }
     Timer { interval: 1000; repeat: true; running: Qt.application.arguments.indexOf("fps") >= 0
         onTriggered: { if (win.frames > 5) win.ctl("fpslog", "?qmlhome FPS " + Math.round(1000 * win.frames / win.motionMs) + " jank " + win.jank + " n " + win.frames); win.frames = 0; win.motionMs = 0; win.jank = 0 } }
+
+    // ---------- lock screen (WP style): shown when the screen turns on (gta2-keys writes "lock" to /tmp/gta2-home.cmd).
+    // Swipe up (or flick) to unlock; it then returns to the app that was open (dash /ctl "unlock").
+    property var lockApi: ({})
+    function lockNow() { goHome(); lockScr.y = 0; lockScr.visible = true; lockScr.forceActiveFocus() }
+    function unlockNow() { lockAnim.to = -win.height; lockAnim.start() }
+    Rectangle {
+        id: lockScr
+        z: 1000; width: win.width; height: win.height; visible: false; color: "#0b0b0b"
+        Behavior on y { enabled: !lockDrag.active && !lockAnim.running; NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+        NumberAnimation { id: lockAnim; target: lockScr; property: "y"; duration: 260; easing.type: Easing.InCubic
+            onFinished: if (lockScr.y <= -win.height + 1) { lockScr.visible = false; lockScr.y = 0; win.ctl("unlock") } }
+        Rectangle { anchors.fill: parent; gradient: Gradient { GradientStop { position: 0; color: "#00000000" } GradientStop { position: 1; color: "#cc000000" } } }
+        property date now: new Date()
+        Timer { running: lockScr.visible; interval: 1000; repeat: true; triggeredOnStart: true; onTriggered: lockScr.now = new Date() }
+        Column {
+            x: win.pad + 8; anchors.bottom: parent.bottom; anchors.bottomMargin: 150; spacing: 4
+            Text { text: Qt.formatTime(lockScr.now, "H:mm"); color: "white"; font.family: win.fnt; font.weight: Font.Light; font.pixelSize: 150 }
+            Text { text: Qt.formatDate(lockScr.now, "dddd").toLowerCase(); color: "white"; font.family: win.fnt; font.weight: Font.Light; font.pixelSize: 40 }
+            Text { text: Qt.formatDate(lockScr.now, "d MMMM").toLowerCase(); color: "white"; font.family: win.fnt; font.weight: Font.Light; font.pixelSize: 40 }
+            Item { width: 1; height: 24 }
+            Repeater {
+                model: {
+                    var d = win.lockApi || {}, b = d.battery, n = d.net || {}, p = d.pihole, r = [];
+                    if (b) r.push((b.plugged ? "⚡ " : "") + b.pct + "%  battery" + (b.plugged ? " · charging" : ""));
+                    r.push(n.online === false ? "✕  internet offline" : "●  internet online");
+                    if (p && p.blocked != null) r.push("⛨  " + p.blocked + " ads blocked today");
+                    return r }
+                Text { text: modelData; color: win.mut; font.family: win.fnt; font.pixelSize: 24 }
+            }
+        }
+        Text { anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 60
+            text: "swipe up to unlock"; horizontalAlignment: Text.AlignHCenter; color: "#99ffffff"; font.family: win.fnt; font.pixelSize: 20
+            SequentialAnimation on opacity { running: lockScr.visible; loops: Animation.Infinite
+                NumberAnimation { to: 0.35; duration: 900 } NumberAnimation { to: 1; duration: 900 } } }
+        DragHandler {
+            id: lockDrag; target: null; xAxis.enabled: false
+            property real y0: 0
+            onActiveChanged: {
+                if (active) { y0 = lockScr.y; return }
+                var flick = centroid.velocity.y < -900;
+                if (flick || lockScr.y < -win.height / 4) win.unlockNow(); else lockScr.y = 0 }
+            onTranslationChanged: if (active) lockScr.y = Math.min(0, y0 + translation.y)
+        }
+        TapHandler { onTapped: { lockScr.y = -60; bounce.restart() } }
+        Timer { id: bounce; interval: 160; onTriggered: lockScr.y = 0 }
+        Keys.onPressed: (e) => { if (e.key === Qt.Key_Space || e.key === Qt.Key_Return || e.key === Qt.Key_Up) win.unlockNow() }
+    }
 }

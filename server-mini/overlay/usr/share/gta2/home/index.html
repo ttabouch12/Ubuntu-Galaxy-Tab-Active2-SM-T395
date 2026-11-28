@@ -86,7 +86,7 @@ select{width:100%;background:#fff;color:#000;border:0;padding:10px;font:inherit;
  <div class="ronly note">Second-screen apps start on the tablet. Use this page on the tablet itself.</div>
  <div class="lonly">
   <h3 style="margin-top:4px">vnc</h3><div class="note">Connect to a VNC server on your PC (TightVNC, TigerVNC, RealVNC…).</div>
-  <input type="text" id="vnc" placeholder="192.168.1.x:5900"><div class="row"><button class="b p" onclick="vncGo()">connect</button></div>
+  <input type="text" id="vnc" placeholder="192.168.1.118:5900"><div class="row"><button class="b p" onclick="vncGo()">connect</button></div>
   <h3>moonlight</h3><div class="note">Stream your PC from Sunshine or NVIDIA GameStream. No hardware decoding here: pick 720p, 30–60 fps.</div>
   <div class="row"><button class="b p" onclick="go('moonlight')">open moonlight</button></div>
   <h3>extend windows (spacedesk replacement)</h3><div class=note>spacedesk discontinued its browser viewer, so it cannot run on Linux. Same result, smoother:
@@ -182,11 +182,12 @@ async function load(){if(busy())return setTimeout(load,500);let d;try{d=await (a
  html('about',`<div class=kv><span>name</span><span>${esc(d.host)}</span></div><div class=kv><span>kernel</span><span>${esc(d.kernel||'')}</span></div><div class=kv><span>uptime</span><span>${dur(d.uptime)}</span></div><div class=kv><span>load</span><span>${(d.load||[]).join(' ')}</span></div>`)}
 load();setInterval(load,10000);setInterval(live,2000);setInterval(clock,15000);
 
+function kio(o){fetch('/kiosk',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(o)}).then(r=>r.json()).then(k=>{toast(k.running?'kiosk on screen':'saved');const e=document.getElementById('kst');if(e)e.textContent=k.running?'kiosk is on screen now':'kiosk is not running'}).catch(()=>toast('not allowed'))}
 /* ---------- apps */
 const base=LOCAL?'http://127.0.0.1':'http://'+H;
 const APPS=[['files','#1e7145','▤',base+'/#/files'],['app store','#2d89ef','⇣',base+'/#/'],['casaos','#2b5797','⌂',base+'/'],
  ['pi-hole','#9f00a7','⛨',base+':8083/admin/'],['portainer','#00aba9','▣',base+':9000/'],['terminal','#1d1d1d','›_',null,'terminal'],
- ['keyboard','#555','⌨',null,'keyboard'],['classic panel','#7e3878','☰',base+':8090/']];
+ ['keyboard','#555','⌨',null,'keyboard'],['desktop','#00aba9','▭',base+':8088/desk']];
 APPS.forEach(([n,c,ic,url,act])=>{const e=document.createElement('button');e.className='t';e.style.setProperty('--c',c);
  e.innerHTML=`<div class=ic>${ic}</div><div class=n>${n}</div>`;e.onclick=()=>act?go(act):location.href=url;
  if(act&&!LOCAL)e.hidden=true;$('g-apps').appendChild(e)});
@@ -247,9 +248,10 @@ const SETS=[
 ['device','name, login password',b=>{b.innerHTML=`<h3>name</h3><input type=text id=hn value="${esc(ST.host)}"><div class=row><button class="b p" onclick="sys('device','hostname',$('hn').value.trim())">rename</button></div>
  <h3>login password (gta2)</h3><input type=password id=p1 placeholder="new password"><input type=password id=p2 placeholder="again"><div class=row><button class="b p" onclick="$('p1').value===$('p2').value?sys('device','passwd',$('p1').value):toast('passwords differ')">change</button></div>`}],
 ['updates','ubuntu packages, free space',b=>{b.innerHTML=`<div class=note style="white-space:pre-wrap">${esc(ST.space)}</div><div class=row><button class=b onclick="sys('update','check')">check</button><button class="b p" onclick="confirm('Install updates now? Keep the tablet plugged in.')&&sys('update','run')">install</button><button class=b onclick="sys('update','clean')">clean up</button></div>`}],
-['interface','classic launcher, restart',b=>{b.innerHTML='<div class=note>This Metro home is the default. The old Tk launcher is still there if you need it.</div>';
- sw(b,'Classic launcher','old Tk home screen instead of this one',false,v=>v&&confirm('Switch to the classic launcher? (Settings there can switch back.)')&&go('classic','on'));
- b.insertAdjacentHTML('beforeend','<div class=row><button class=b onclick="go(\'restart-ui\')">restart interface</button></div>')}],
+['interface','restart the interface',b=>{b.insertAdjacentHTML('beforeend','<div class=row><button class=b onclick="go(\'restart-ui\')">restart interface</button></div>')}],
+['kiosk','web page shown full screen on the tablet',b=>{b.innerHTML=`<div class=note>Show one web page full screen on the tablet (HOME returns to Metro).</div>
+<input id=kurl placeholder="http://..." style="width:100%"><div class=row><button class="b p" onclick="kio({url:$('kurl').value})">save</button><button class=b onclick="kio({url:$('kurl').value,action:'show'})">show now</button><button class=b onclick="kio({action:'stop'})">stop</button></div><div id=kst class=note></div>`;
+ fetch('/kiosk').then(r=>r.json()).then(k=>{$('kurl').value=k.url;sw(b,'Start at boot','open the kiosk page when the tablet starts',k.autostart,v=>kio({autostart:v}));$('kst').textContent=k.running?'kiosk is on screen now':'kiosk is not running'}).catch(()=>{$('kst').textContent='kiosk settings: only from your network'})}],
 ['power','restart, shut down',b=>{b.innerHTML=`<div class=row><button class="b d" onclick="confirm('Restart the tablet?')&&go('reboot')">restart</button><button class="b d" onclick="confirm('Shut down? You need the power key to start it again.')&&go('poweroff')">shut down</button></div>`}]];
 $('setlist').innerHTML=SETS.map((s,i)=>`<button class=it data-i=${i}><b>${s[0]}</b><span>${s[1]}</span></button>`).join('');
 $('setlist').querySelectorAll('.it').forEach(e=>e.onclick=async()=>{const s=SETS[+e.dataset.i];$('subt').textContent=s[0];$('subb').innerHTML='<div class=note>loading…</div>';out('');

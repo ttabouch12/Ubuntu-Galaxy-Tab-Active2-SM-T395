@@ -1,0 +1,10 @@
+[Unit]
+Description=gta2: LXQt desktop in the browser (noVNC :6080), started from the web launcher
+After=network-online.target
+[Service]
+User=gta2
+WorkingDirectory=/home/gta2
+ExecStart=/usr/local/bin/gta2-webdesk-run
+Restart=no
+SuccessExitStatus=1 143 SIGTERM
+KillMode=mixed

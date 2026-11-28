@@ -1,6 +1,6 @@
 [Plymouth Theme]
 Name=gta2
-Description=gta2srv boot screen: Windows Phone style title and sliding dots
+Description=gta2srv boot screen: popcorn logo and sliding dots
 ModuleName=script
 
 [script]

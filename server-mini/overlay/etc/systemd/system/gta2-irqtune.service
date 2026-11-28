@@ -1,0 +1,8 @@
+[Unit]
+Description=gta2: spread touch/display/GPU IRQs over cores, touch IRQ at RT 80
+After=multi-user.target
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/gta2-irqtune
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,80 @@
+#!/usr/bin/python3
+# gta2-dashd: runs gta2-dash as ONE persistent threaded server on :8088.
+# gta2-dash was socket-activated (one Python start per request, ~80/min with metro-shell polling),
+# which kept an A53 core busy and caused UI frame drops. The request code is unchanged: it is
+# exec'd per request with thread-local stdin/stdout/peer, so gta2-dash stays the single source.
+import io, ipaddress, os, socket, socketserver, sys, threading, traceback
+
+SRC = '/usr/local/sbin/gta2-dash'
+MARK = '\ntry:\n    req = sys.stdin.readline()'
+tl = threading.local()
+
+
+class _In:
+    def __getattr__(self, n): return getattr(tl.stdin, n)
+
+
+class _Out:
+    @property
+    def buffer(self): return tl.wfile
+
+    def write(self, s): tl.wfile.write(s.encode() if isinstance(s, str) else s)
+
+    def flush(self):
+        w = getattr(tl, "wfile", None)
+        if w: w.flush()
+
+
+def _lan(a):
+    try:
+        ip = ipaddress.ip_address(a.replace('::ffff:', ''))
+        return ip.is_private or ip.is_loopback or ip in ipaddress.ip_network('100.64.0.0/10')
+    except ValueError:
+        return False
+
+
+def load():
+    code = open(SRC).read()
+    i = code.index(MARK)
+    base, req = code[:i], code[i:]
+    req = req.replace("sys.path.insert(0, '/usr/local/lib/gta2'); ", '')   # done once below, not per request
+    ns = {'__name__': 'gta2dash', '__file__': SRC}
+    exec(compile(base, SRC, 'exec'), ns)
+    ns['peer_local'] = lambda: tl.peer in ('127.0.0.1', '::1', '::ffff:127.0.0.1')
+    ns['peer_lan'] = lambda: _lan(tl.peer)   # kiosk + web desktop: LAN / tailnet only
+    return ns, compile(req, SRC + ':request', 'exec')
+
+
+sys.path.insert(0, '/usr/local/lib/gta2')
+NS, REQ = load()
+sys.stdin, sys.stdout = _In(), _Out()
+
+
+class H(socketserver.StreamRequestHandler):
+    def handle(self):
+        tl.stdin = io.TextIOWrapper(self.rfile, encoding='utf-8', errors='replace', newline='')
+        tl.wfile, tl.peer = self.wfile, self.client_address[0]
+        try:
+            exec(REQ, dict(NS))
+        except SystemExit:
+            pass
+        except Exception:
+            traceback.print_exc(file=sys.stderr)
+        finally:
+            try: self.wfile.flush()
+            except Exception: pass
+
+
+class S(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+    address_family = socket.AF_INET6
+
+    def server_bind(self):
+        self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)   # IPv4 + IPv6 like the old socket unit
+        super().server_bind()
+
+
+if __name__ == '__main__':
+    assert '__name__' in NS and callable(NS['peer_local'])   # self-check: request part split off cleanly
+    S(('::', int(os.environ.get('GTA2_DASH_PORT', '8088'))), H).serve_forever()

@@ -6,8 +6,9 @@ set -x
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq && apt-get install -y -qq git gcc gcc-aarch64-linux-gnu make bison flex libssl-dev python3 python3-setuptools python3-dev swig libgnutls28-dev device-tree-compiler bc python3-pyelftools uuid-dev >/dev/null
 W=/w/ub; mkdir -p $W; cd $W
-[ -d u-boot/.git ] || git clone -q --depth 1 https://github.com/u-boot/u-boot.git u-boot || exit 1
-cd u-boot; git log -1 --format='%h %s' | head -1
+[ -d u-boot/.git ] || git clone -q --filter=blob:none https://github.com/u-boot/u-boot.git u-boot || exit 1
+cd u-boot; git checkout -q -f fd64f94c4404 || exit 1   # same base as the U-Boot on the tablet now
+git log -1 --format="%h %s" | head -1
 ls configs | grep -i exynos-mobile; ls dts/upstream/src/arm64/exynos/ | grep 7870
 cp /in/ub_gta2.dts dts/upstream/src/arm64/exynos/exynos7870-gtactive2lte.dts
 cp /in/ub_gta2-u-boot.dtsi arch/arm/dts/exynos7870-gtactive2lte-u-boot.dtsi

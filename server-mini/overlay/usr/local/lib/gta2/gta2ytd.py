@@ -9,7 +9,7 @@ GET  /search?q=&cont=   /home?cont=   /channel?id=&cont=   /video?id=   /suggest
      /thumb?id=&q=mq|hq (disk-cached JPEG)   /lists (subs, history, watch later)
 POST /play {id,title,channel,channel_id,dur,meta}   /sub {channel_id,name,on}   /later {item,on}   /hist_clear
 """
-import http.client, json, os, re, subprocess, threading, time, urllib.parse, urllib.request
+import http.client, json, os, re, socket, subprocess, threading, time, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -237,21 +237,73 @@ def prefetch(lst, n=2):
     for x in (lst or [])[:n]: POOL.submit(resolve, x['id'], False)
 
 
+MPV_SOCK = '/tmp/gta2-mpv.sock'   # YPPATCH: touch overlay bridge
+CUR = {}
+
+
+def mpv_ipc(cmds, t=1.0):
+    """send mpv JSON IPC commands, return their 'data' (None on error)"""
+    try:
+        c = socket.socket(socket.AF_UNIX); c.settimeout(t); c.connect(MPV_SOCK)
+        c.sendall(b''.join(json.dumps({'command': x, 'request_id': i + 1}).encode() + b'\n' for i, x in enumerate(cmds)))
+        res, buf = {}, b''
+        while len(res) < len(cmds):
+            d = c.recv(65536)
+            if not d: break
+            buf += d
+            while b'\n' in buf:
+                ln, buf = buf.split(b'\n', 1)
+                try: j = json.loads(ln)
+                except Exception: continue
+                if 'request_id' in j: res[j['request_id']] = j.get('data') if j.get('error') == 'success' else None
+        c.close()
+        return [res.get(i + 1) for i in range(len(cmds))]
+    except Exception:
+        return None
+
+
+def mpv_state():
+    props = ['time-pos', 'duration', 'pause', 'paused-for-cache', 'speed', 'media-title', 'user-data/gta2/tap',
+             'user-data/gta2/dbl', 'panscan', 'demuxer-cache-time']
+    r = mpv_ipc([['get_property', p] for p in props])
+    if r is None: return {'alive': False}
+    d = dict(zip(['pos', 'dur', 'pause', 'buffering', 'speed', 'title', 'tap', 'dbl', 'panscan', 'cache'], r))
+    d['alive'] = True; d['q'] = CUR.get('q', 1080); d['title'] = CUR.get('title') or d['title']
+    return d
+
+
+def resolve_q(vid, h):
+    import yt_dlp
+    ydl()   # makes sure yt_dlp is importable (pipx path)
+    f = 'bv*[vcodec^=avc1][height<=%d]+ba[ext=m4a]/b[vcodec^=avc1][height<=%d]/b' % (h, h)
+    info = yt_dlp.YoutubeDL({'format': f, 'quiet': True, 'no_warnings': True, 'noplaylist': True}).extract_info(
+        'https://www.youtube.com/watch?v=' + vid, download=False)
+    fs = info.get('requested_formats') or [info]
+    return {'video': fs[0]['url'], 'audio': fs[1]['url'] if len(fs) > 1 else '', 'headers': fs[0].get('http_headers') or {}}
+
+
 def play(it_):
     vid = it_.get('id', '')
     if not ID_RE.match(vid): return False
     subprocess.call(['pkill', '-x', 'mpv'])
-    s = resolve(vid)
+    q = int(it_.get('q') or 1080); q = q if q in (360, 480, 720, 1080) else 1080
+    s = resolve(vid) if q == 1080 else resolve_q(vid, q)
+    CUR.clear(); CUR.update({k: it_.get(k, '') for k in ('id', 'title', 'channel', 'channel_id', 'dur', 'meta')}); CUR['q'] = q
     common = ['mpv', '--force-window=immediate', '--hwdec=v4l2m2m-copy', '--vo=gpu', '--gpu-context=x11egl', '--profile=fast',
-              '--cache=yes', '--demuxer-max-bytes=64MiB', '--demuxer-readahead-secs=20', '--hr-seek=no', '--keep-open=no',
+              '--osc=no', '--input-default-bindings=no', '--input-ipc-server=' + MPV_SOCK, '--cache=yes', '--demuxer-max-bytes=64MiB', '--demuxer-readahead-secs=20', '--hr-seek=no', '--keep-open=no',
               '--script-opts=osc-scalewindowed=2,osc-scalefullscreen=2,osc-layout=bottombar,osc-hidetimeout=2500,osc-deadzonesize=0',
               '--title=' + (it_.get('title') or 'youtube')[:80]]
+    st = float(it_.get('start') or 0)
+    if st > 0: common.append('--start=%d' % st)
     if s:   # direct URLs: no yt-dlp start-up in mpv -> first frame much sooner
         hdr = ','.join('%s: %s' % (k, v) for k, v in s['headers'].items() if k.lower() in ('user-agent', 'referer', 'origin'))
         cmd = common + (['--http-header-fields=' + hdr] if hdr else []) + (['--audio-file=' + s['audio']] if s['audio'] else []) + [s['video']]
     else:   # fall back to mpv's own yt-dlp hook
         cmd = ['/usr/local/bin/gta2-ytplay', vid]
-    subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    pm = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    threading.Thread(target=pm.wait, daemon=True).start()   # reap mpv (no zombies)
+    po = subprocess.Popen(['/usr/local/bin/gta2-ytosd'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    threading.Thread(target=po.wait, daemon=True).start()
     c = cfg(); h = [x for x in c['hist'] if x.get('id') != vid]
     h.insert(0, {k: it_.get(k, '') for k in ('id', 'title', 'channel', 'channel_id', 'dur', 'meta')})
     c['hist'] = h[:200]; cfg(c)
@@ -325,6 +377,7 @@ class H(BaseHTTPRequestHandler):
                 if not ID_RE.match(v): return self.out(b'', 400, 'text/plain')
                 return self.out(thumb(v, q.get('q', 'mq')), 200, 'image/jpeg')
             if p == '/lists': return self.out(cfg())
+            if p == '/mpv/state': return self.out(mpv_state())
             self.out({'error': 'not found'}, 404)
         except Exception as e:
             self.out({'error': str(e)[:200], 'items': [], 'cont': ''}, 502)
@@ -336,6 +389,23 @@ class H(BaseHTTPRequestHandler):
         p = urllib.parse.urlparse(self.path).path
         try:
             if p == '/play': return self.out({'ok': play(body)})
+            if p == '/mpv/cmd':   # whitelisted mpv commands from the touch overlay
+                a = body.get('cmd') or []
+                ok = (isinstance(a, list) and a and (
+                    a == ['quit'] or a == ['cycle', 'pause'] or
+                    (a[0] == 'seek' and len(a) == 3 and a[2] in ('absolute', 'relative') and isinstance(a[1], (int, float))) or
+                    (a[0] == 'set_property' and len(a) == 3 and a[1] in ('speed', 'pause', 'panscan') and isinstance(a[2], (int, float, bool)))))
+                if not ok: return self.out({'error': 'bad cmd'}, 400)
+                if a[0] == 'seek': a = ['seek', float(a[1]), a[2] + '+exact']
+                r = mpv_ipc([a]) is not None
+                if a == ['quit']: subprocess.call(['pkill', '-x', 'mpv'])
+                return self.out({'ok': r})
+            if p == '/mpv/quality':
+                h = int(body.get('h') or 0)
+                if h not in (360, 480, 720, 1080) or not CUR.get('id'): return self.out({'error': 'bad'}, 400)
+                pos = (mpv_ipc([['get_property', 'time-pos']]) or [0])[0] or 0
+                it2 = dict(CUR); it2['q'] = h; it2['start'] = pos
+                return self.out({'ok': play(it2)})
             c = cfg()
             if p == '/sub':
                 cid = body.get('channel_id', '')

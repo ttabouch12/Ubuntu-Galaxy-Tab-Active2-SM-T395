@@ -7,7 +7,7 @@ import QtQuick.Window
 Window {
     id: win
     title: "gta2-kbd"
-    flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus | Qt.X11BypassWindowManagerHint
+    flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus
     color: "#121212"
     visible: false
     readonly property int nav: navOn ? 56 : 0

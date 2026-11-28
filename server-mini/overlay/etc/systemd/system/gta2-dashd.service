@@ -1,0 +1,12 @@
+[Unit]
+Description=gta2: status dashboard API on :8088 (persistent; replaces socket-activated gta2-dash)
+After=network.target
+Conflicts=gta2-dash.socket
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/sbin/gta2-dashd
+SupplementaryGroups=docker
+Restart=always
+RestartSec=1
+Nice=5
+[Install]
+WantedBy=multi-user.target

@@ -35,12 +35,33 @@ always-on server with a touch screen. Install and first steps are in the [main R
   `/lib/firmware/s5p-mfc-v10.fw`; it is not included here.
 * **GPU:** Mali-T830 (panfrost) locked at 676 MHz by `80-gta2-gpu.rules` - retuning the clock under load caused GPU faults.
   WebKit's GPU path tops out at 15-30 fps on this chip; Qt Quick renders a frame in under 8 ms.
-* **Boot splash:** Plymouth theme `gta2` (title + Windows Phone loading dots), quiet kernel and systemd output.
-  U-Boot's own text remains (silent U-Boot is prepared in `build/docker/ub.sh`, untested).
+* **Boot splash:** silent U-Boot (`build/docker/ub.sh`: no text unless booting fails, then TWRP), no kernel logo or
+  cursor, and the Plymouth theme `gta2`: the popcorn logo with Windows Phone loading dots.
 * **Moonlight:** the *moonlight* button starts `moonlight-qt` (EGL). spacedesk's browser viewer was discontinued; for
   an extended Windows screen use Sunshine + a virtual display driver on the PC and Moonlight on the tablet.
 * **External drive:** CasaOS app data can live on the USB drive (`/DATA/AppData` link) while Pi-hole and Portainer
   stay on the tablet.
+
+## 2026-11-28 update
+* **Metro is the only launcher** (tablet + web on `:8088`). Phosh, GNOME Software, Epiphany, Chrome, the classic Tk
+  launcher and the classic web panel are gone (~1.5 GB freed).
+* **Lock screen** (Windows Phone style): clock, date, battery, internet and Pi-hole status; swipe up to unlock and
+  return to the app that was open.
+* **Web launcher:** a *desktop* tile opens the LXQt desktop in the browser (Xvnc + noVNC on `:6080`, started on
+  demand, VNC password in `~/.config/gta2/vncpasswd`), and a *kiosk* section sets the kiosk page, start at boot and
+  show/stop. Both answer only LAN / Tailscale addresses.
+* **Smoother UI:** live tile updates no longer land in the middle of a swipe (they wait for the gesture to settle and
+  only run on the home page), no per-frame number re-layout, pivot pages slide without the tile turnstile.
+  Dropped frames in a swipe test: 4-8 (up to 136 ms) -> 1-2 (max 32 ms). `/api` 0.5 s -> 15 ms (cached).
+* **Touch latency:** `gta2-irqtune` moves touch, display and GPU interrupts off the busy CPU0 and gives the touch IRQ
+  thread real-time priority 80.
+* **GPU:** panfrost job timeout 0.5 s -> 3 s ([0036](mainline/patches/0036-drm-panfrost-job-timeout-3s-midgard-t830.patch)):
+  heavy GTK4/Qt blur jobs on the Mali-T830 MP1 were killed half-drawn. Optional Mesa 26.3 build for this GPU only
+  (`build/docker/mesa.sh`, installs to `/opt/gta2-mesa`). Midgard has no Vulkan driver (PanVK starts at Bifrost).
+* **Panel:** the s6d7aa0 init is retried with a short power cycle ([0037](mainline/patches/0037-drm-panel-s6d7aa0-retry-init.patch)),
+  and the session does one screen off/on after boot: some boots started with striped/doubled pixels.
+* **Desktop mode:** Falkon browser and Synaptic package manager. **No Bluetooth and no sound** on this build (modules
+  blacklisted). Netmon no longer shows "offline" for one lost ping; speed test every 30 min.
 
 ## Mainline (6.18) additions, 2026-11
 

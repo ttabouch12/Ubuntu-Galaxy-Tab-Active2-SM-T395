@@ -1,0 +1,36 @@
+--- a/drivers/gpu/drm/panel/panel-samsung-s6d7aa0.c
++++ b/drivers/gpu/drm/panel/panel-samsung-s6d7aa0.c
+@@ -119,15 +119,27 @@
+ 	if (ret < 0)
+ 		return ret;
+ 
+-	s6d7aa0_reset(ctx);
+-
+-	ret = s6d7aa0_on(ctx);
+-	if (ret < 0) {
++	/*
++	 * gta2: on some boots the first DCS init write times out and the panel then shows
++	 * striped/doubled pixels until a screen off/on. Retry the whole reset + init
++	 * (with a short power cycle) a few times before giving up.
++	 */
++	for (int try = 0; try < 3; try++) {
++		s6d7aa0_reset(ctx);
++		ret = s6d7aa0_on(ctx);
++		if (ret >= 0)
++			return 0;
++		dev_warn(panel->dev, "panel init failed (%d), retry %d\n", ret, try + 1);
+ 		gpiod_set_value_cansleep(ctx->reset_gpio, 1);
+-		return ret;
++		regulator_bulk_disable(ARRAY_SIZE(ctx->supplies), ctx->supplies);
++		msleep(30);
++		ret = regulator_bulk_enable(ARRAY_SIZE(ctx->supplies), ctx->supplies);
++		if (ret < 0)
++			return ret;
+ 	}
+ 
+-	return 0;
++	gpiod_set_value_cansleep(ctx->reset_gpio, 1);
++	return -EIO;
+ }
+ 
+ static int s6d7aa0_disable(struct drm_panel *panel)

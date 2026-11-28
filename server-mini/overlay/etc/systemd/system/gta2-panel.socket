@@ -1,7 +1,7 @@
 [Unit]
 Description=gta2: web panel on :80 (started on the first connection)
 [Socket]
-ListenStream=80
+ListenStream=8090
 Accept=no
 NoDelay=true
 [Install]

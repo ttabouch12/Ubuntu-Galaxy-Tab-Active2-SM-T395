@@ -1,4 +1,7 @@
 #!/bin/sh
+# gta2: wake panel after desktop start
+xset s off -dpms 2>/dev/null
+(for d in 1 3 6; do sleep $d; sudo -n /usr/local/sbin/gta2-60hz 2>/dev/null; sudo -n python3 /usr/local/sbin/gta2-fbinit.py --wake 2>/dev/null; done) &
 # gta2srv desktop mode (USB-C dock: keyboard, mouse, Ethernet, storage): LXQt + Openbox, Breeze dark (KDE look).
 # Leaving LXQt (Leave > Logout, or "Tablet mode" in the menu) returns to the tablet home.
 F=$HOME/.config/gta2/desktop

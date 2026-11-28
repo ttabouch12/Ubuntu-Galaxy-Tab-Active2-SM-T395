@@ -1,6 +1,5 @@
 #!/bin/sh
 # gta2srv X session: matchbox (one fullscreen app at a time) + web home (Metro UI on :8088) + gta2-keys.
-# Old Tk launcher: touch ~/.config/gta2/classic (Settings > Interface) and restart gta2-gui.
 xset s off -dpms 2>/dev/null
 xsetroot -solid '#000000' 2>/dev/null
 matchbox-window-manager -use_titlebar no -use_cursor no &
@@ -17,14 +16,12 @@ xinput list --name-only 2>/dev/null | grep -iE 'touch|pen' | while read -r d; do
   xinput set-prop "$d" "Coordinate Transformation Matrix" $M 2>/dev/null
 done
 [ -f ~/.config/gta2/kiosk_autostart ] && gta2-kiosk &
-if [ -f ~/.config/gta2/classic ]; then
-  while true; do python3 /usr/local/bin/gta2-launcher; sleep 1; done   # the classic launcher owns the keys
-fi
 (while true; do python3 /usr/local/bin/gta2-keys; sleep 1; done) &
 (while true; do python3 /usr/local/bin/gta2-rotate daemon; sleep 5; done) &   # auto-rotation (idles without a sensor)
 (sleep 3; while true; do [ -f ~/.config/gta2/desktop ] || gta2-splash; sleep 3; done) &   # launch splash (app icon first)
 (sleep 3; while true; do [ -f ~/.config/gta2/nonavbar ] || [ -f ~/.config/gta2/desktop ] || gta2-navbar; sleep 3; done) &   # on-screen back/home/keyboard
 (while true; do gta2-kbd; sleep 1; done) &  # K2KBD: Windows Phone keyboard, always running (instant show)
+(sleep 4; xset dpms force off; sleep 2; xset dpms force on; sudo -n /usr/local/sbin/gta2-60hz) &   # panel re-init once per boot: the DSI link sometimes starts with striped/doubled pixels until a screen off/on
 sudo -n /usr/local/sbin/gta2-60hz   # panel at 60 Hz, not 30 (exynos decon divider bug, see gta2-60hz)
 webhome() {  # browser home: WebKit draws on the CPU, picom presents it on vblank (no tearing)
   MESA_GL_VERSION_OVERRIDE=3.3 MESA_GLSL_VERSION_OVERRIDE=330 picom --backend egl --vsync --no-fading-openclose --config /dev/null -b 2>/dev/null

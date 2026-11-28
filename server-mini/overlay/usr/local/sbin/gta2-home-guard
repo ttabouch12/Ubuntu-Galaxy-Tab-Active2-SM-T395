@@ -1,0 +1,14 @@
+#!/bin/sh
+# Keep the repo Metro home (gta2-home) as the default; self-heal if overwritten.
+C=/home/gta2/.config/gta2; S=/var/lib/gta2-repo-launcher
+mkdir -p $C
+rm -f $C/classic $C/webhome /tmp/gta2-metro-failed
+touch $C/legacyhome
+if [ -n "" ]; then echo "" > $C/home_type; else rm -f $C/home_type; fi
+chown -R gta2:gta2 $C
+for f in gta2-home gta2-session gta2-navbar; do
+  cmp -s $S/bin/$f /usr/local/bin/$f || install -m 755 $S/bin/$f /usr/local/bin/$f
+done
+diff -rq $S/home-qml /usr/share/gta2/home-qml >/dev/null 2>&1 || { rm -rf /usr/share/gta2/home-qml; cp -a $S/home-qml /usr/share/gta2/; }
+[ -d $S/qml ] && { diff -rq $S/qml /usr/share/gta2/qml >/dev/null 2>&1 || { rm -rf /usr/share/gta2/qml; cp -a $S/qml /usr/share/gta2/; }; }
+exit 0

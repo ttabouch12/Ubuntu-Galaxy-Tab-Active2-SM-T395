@@ -1,0 +1,12 @@
+#!/bin/sh
+# gta2-irqtune: all IRQs land on CPU0 by default (busy with kworkers) -> touch, display, GPU each get their own core,
+# and the touch IRQ thread outranks everything, so a finger reaches the UI without waiting behind disk/network work.
+irq() { grep -E "$1" /proc/interrupts | cut -d: -f1 | tr -d ' '; }
+for i in $(irq 'stm-fts8'); do echo 1 > /proc/irq/$i/smp_affinity_list; done
+for i in $(irq 'drm_decon|14800000.dsi'); do echo 2 > /proc/irq/$i/smp_affinity_list; done
+for i in $(irq 'panfrost'); do echo 3 > /proc/irq/$i/smp_affinity_list; done
+for i in $(irq 'dw-mci'); do echo 4 > /proc/irq/$i/smp_affinity_list; done
+for i in $(irq 'dwc3|wlan|ath10k|s5p-mfc'); do echo 5 > /proc/irq/$i/smp_affinity_list; done
+for p in $(pgrep -f 'irq/[0-9]+-stm-fts8'); do chrt -f -p 80 $p; done
+for p in $(pgrep -f 'irq/[0-9]+-(panfrost|drm_decon)'); do chrt -f -p 60 $p; done
+exit 0

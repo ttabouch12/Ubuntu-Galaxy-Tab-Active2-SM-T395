@@ -1,0 +1,12 @@
+#!/bin/sh
+# gta2-webdesk-run: the LXQt desktop as a web app. Xvnc :5 (VNC only on localhost) + noVNC/websockify on :6080 (LAN).
+# Password: ~/.config/gta2/vncpasswd (default "gta2"; change with: vncpasswd ~/.config/gta2/vncpasswd).
+P=$HOME/.config/gta2/vncpasswd
+[ -s "$P" ] || { mkdir -p "$(dirname "$P")"; echo gta2 | vncpasswd -f > "$P"; chmod 600 "$P"; }
+Xvnc :5 -geometry 1280x800 -depth 24 -rfbauth "$P" -localhost -rfbport 5905 -SecurityTypes VncAuth -AlwaysShared -desktop gta2-desktop -nolisten tcp &
+XP=$!
+websockify --web /usr/share/novnc 6080 localhost:5905 >/dev/null 2>&1 &
+WP=$!
+sleep 1
+trap 'kill $XP $WP 2>/dev/null' EXIT INT TERM
+LD_LIBRARY_PATH=/usr/lib/aarch64-linux-gnu QTWEBENGINE_DISABLE_SANDBOX=1 DISPLAY=:5 XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=LXQt dbus-run-session startlxqt

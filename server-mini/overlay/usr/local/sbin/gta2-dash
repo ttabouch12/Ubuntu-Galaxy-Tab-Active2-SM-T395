@@ -39,6 +39,22 @@ def pihole():
         return None
 
 
+_CACHE = {}   # survives between requests in gta2-dashd (module namespace is reused)
+
+
+def cached(key, ttl, fn):
+    v = _CACHE.get(key)
+    if v and time.time() - v[0] < ttl: return v[1]
+    r = fn(); _CACHE[key] = (time.time(), r); return r
+
+
+def cpu_pct():  # CPU use since the previous /api call (no sleep on the request path)
+    a = list(map(int, open('/proc/stat').readline().split()[1:])); i1, t1 = a[3] + a[4], sum(a)
+    i0, t0 = _CACHE.get('cpu', (i1, t1)); _CACHE['cpu'] = (i1, t1)
+    if t1 == t0: return _CACHE.get('cpu_last', 0)
+    v = round(100 * (1 - (i1 - i0) / max(1, t1 - t0))); _CACHE['cpu_last'] = v; return v
+
+
 def api():
     m = dict(l.split(':', 1) for l in open('/proc/meminfo'))
     kb = lambda k: int(m[k].split()[0]) // 1024
@@ -59,22 +75,17 @@ def api():
     except Exception: net = None
     try: router = json.load(open('/run/gta2/router.json'))  # gta2-router (Zyxel WAN stats), optional
     except Exception: router = None
-    dk = sh("docker ps --format '{{.Names}}|{{.Status}}' 2>/dev/null")
+    dk = cached('dk', 30, lambda: sh("docker ps --format '{{.Names}}|{{.Status}}' 2>/dev/null"))
     return {'host': socket.gethostname(), 'time': time.strftime('%H:%M'), 'date': time.strftime('%A %d %B'),
             'uptime': int(float(rd('/proc/uptime', '0').split()[0])), 'load': rd('/proc/loadavg').split()[:3],
             'mem': [tot - av, tot], 'temp': int(temp) // 1000 if temp.isdigit() else None, 'cpu_mhz': cpu,
             'battery': {'pct': int(rd(cap, '0') or 0), 'status': rd(bdir + '/status'), 'plugged': rd(chg, '0') == '1'} if cap else None,
-            'disks': disks, 'pihole': pihole(), 'net': net, 'router': {k: v for k, v in (router or {}).items() if k != 'hosts'} or None,
+            'disks': disks, 'pihole': cached('ph', 8, pihole), 'net': net, 'router': {k: v for k, v in (router or {}).items() if k != 'hosts'} or None,
             'containers': [dict(zip(('name', 'status'), (l.split('|') + [''])[:2])) for l in dk.splitlines()],
-            'wallpaper': bool(wallpaper()), 'netinfo': netinfo(), 'kernel': os.uname().release,
-            'cpu_pct': cpu_pct(), 'docker_total': len(sh("docker ps -aq 2>/dev/null").split())}
+            'wallpaper': bool(wallpaper()), 'netinfo': cached('ni', 10, netinfo), 'kernel': os.uname().release,
+            'cpu_pct': cpu_pct(), 'docker_total': cached('dkt', 60, lambda: len(sh("docker ps -aq 2>/dev/null").split()))}
 
 
-def cpu_pct():  # CPU use over 0.3 s
-    def snap():
-        a = list(map(int, open('/proc/stat').readline().split()[1:])); return a[3] + a[4], sum(a)
-    i0, t0 = snap(); time.sleep(0.3); i1, t1 = snap()
-    return round(100 * (1 - (i1 - i0) / max(1, t1 - t0)))
 
 
 def netinfo():
@@ -515,6 +526,24 @@ def peer_local():  # control endpoints only for the tablet's own kiosk, never th
         return False
 
 
+def peer_lan():  # LAN / tailnet / this tablet (kiosk + web desktop settings; never the internet)
+    import ipaddress
+    try:
+        ip = ipaddress.ip_address(socket.socket(fileno=os.dup(0)).getpeername()[0].replace('::ffff:', ''))
+        return ip.is_private or ip.is_loopback or ip in ipaddress.ip_network('100.64.0.0/10')
+    except (OSError, ValueError):
+        return False
+
+
+KCFG = '/home/gta2/.config/gta2/'
+
+
+def kiosk_state():
+    return {'url': rd(KCFG + 'kiosk_url', '').strip() or 'http://localhost:8088',
+            'autostart': os.path.exists(KCFG + 'kiosk_autostart'),
+            'running': subprocess.run(['pgrep', '-f', 'surf -F -k'], capture_output=True).returncode == 0}
+
+
 def x(cmd):  # start a program in the tablet's X session as the gta2 user.
     # Own transient unit: this request's service (socket activation) is killed when the request ends,
     # and with it anything started directly from here.
@@ -555,6 +584,8 @@ def status():  # everything the Settings page shows, in one call
     st = {k: kv(run(['/usr/local/sbin/gta2-ctl', k, 'status'], 15)) for k in ('cpu', 'ssh', 'hotspot', 'time')}
     st['vpn'] = run(['/usr/local/sbin/gta2-ctl', 'vpn', 'status'], 15)
     st['battery'] = run(['/usr/local/sbin/gta2-ctl', 'battery', 'status'], 15)
+    G = '/sys/class/devfreq/11400000.gpu'
+    st['gpu'] = {'cur': rd(G + '/cur_freq', ''), 'freqs': rd(G + '/available_frequencies', '').split()}
     st['charge_limit'] = int(rd('/etc/gta2/charge_limit', '100') or 100)
     bt = run(['/usr/local/sbin/gta2-ctl', 'bt', 'status'], 15)
     st['bt'] = {'on': 'Powered: yes' in bt, 'text': bt}
@@ -609,6 +640,10 @@ def ctl(a, v):
     if a == 'status': return status()
     if a == 'bright':
         open(bl + '/brightness', 'w').write(str(max(5, int(v))))
+    elif a == 'volume':  # LRVOL Action Center: 0-100 or "mute" (toggle)
+        arg = ['set-mute', '@DEFAULT_AUDIO_SINK@', 'toggle'] if v == 'mute' else ['set-volume', '-l', '1.0', '@DEFAULT_AUDIO_SINK@', '%d%%' % max(0, min(100, int(v)))]
+        return {'ok': True, 'out': run(['runuser', '-u', 'gta2', '--', 'env', 'XDG_RUNTIME_DIR=/run/user/1000', 'wpctl'] + arg, 5)}
+    elif a == 'notify_clear' and gta2notify: return gta2notify.clear(v if v is not None else 'all')
     elif a == 'rotate':  # SRROT normal|left|right|inverted (turns auto-rotate off) or auto_on|auto_off
         if v in ('auto_on', 'auto_off'): return {'ok': True, 'ui': uicfg({'autorotate': v == 'auto_on'})}
         if v not in ('normal', 'left', 'right', 'inverted'): return None
@@ -628,7 +663,7 @@ def ctl(a, v):
     elif a == 'pins':  # home-screen pins: no value = read, list = save (ids/names/icon URLs only)
         p = '/home/gta2/.config/gta2/pins.json'
         if isinstance(v, list):
-            clean = [{'id': str(i.get('id', ''))[:80], 'name': str(i.get('name', ''))[:60], 'icon': str(i.get('icon', ''))[:300]}
+            clean = [{'id': str(i.get('id', ''))[:80], 'name': str(i.get('name', ''))[:60], 'icon': str(i.get('icon', ''))[:300], 'size': int(i.get('size', 2)) if str(i.get('size', 2)) in ('1', '2', '3') else 2}
                      for i in v[:48] if isinstance(i, dict) and i.get('id')]
             os.makedirs(os.path.dirname(p), exist_ok=True); json.dump(clean, open(p, 'w')); os.system('chown gta2:gta2 ' + p)
             return {'ok': True}
@@ -661,13 +696,20 @@ def ctl(a, v):
         subprocess.Popen(['/usr/local/bin/gta2-desktop', 'on', v if v in ('left', 'right', 'normal') else 'left'])
     elif a == 'reboot': subprocess.Popen(['systemctl', 'reboot'])
     elif a == 'poweroff': subprocess.Popen(['systemctl', 'poweroff'])
+    elif a == 'unlock':   # lock screen closed: back to the app that was on top when the screen turned on
+        w = rd('/tmp/gta2-lock.prev', '').strip()
+        if w.isdigit(): x('xdotool windowactivate %s' % w)
     elif a == 'restart-ui': subprocess.Popen(['systemctl', 'restart', 'gta2-gui'])
-    elif a == 'classic':  # opt back into the old Tk launcher (Settings > Interface)
-        p = '/home/gta2/.config/gta2/classic'
-        if v == 'on': open(p, 'w').close()
-        elif os.path.exists(p): os.remove(p)
-        subprocess.Popen(['systemctl', 'restart', 'gta2-gui'])
     elif a == 'ui': return {'ok': True, 'ui': uicfg({'screen_off': max(0, min(240, int(v)))})}
+    elif a == 'gpu':  # lock the Mali clock (one fixed clock avoids devfreq retune faults); persisted in the udev rule
+        G = '/sys/class/devfreq/11400000.gpu'; f = str(v)
+        if f not in rd(G + '/available_frequencies', '').split(): return None
+        for p, val in (('max_freq', rd(G + '/available_frequencies').split()[-1]), ('min_freq', f), ('max_freq', f)):
+            open(G + '/' + p, 'w').write(val)
+        open('/etc/udev/rules.d/80-gta2-gpu.rules', 'w').write(
+            '# gta2: lock the Mali T830 clock once panfrost loads (set in Settings > performance)\n'
+            'ACTION=="add|change", SUBSYSTEM=="devfreq", KERNEL=="11400000.gpu", RUN+="/bin/sh -c \'echo %s > /sys%%p/min_freq; echo %s > /sys%%p/max_freq\'"\n' % (f, f))
+        return {'ok': True, 'out': 'GPU locked at %d MHz' % (int(f) // 1000000)}
     elif a == 'sys':  # gta2-ctl <area> <action> [args]: same root helper the old Settings app used
         args = [str(x) for x in (v if isinstance(v, list) else [])][:4]
         if not args or args[0] not in CTL_AREAS: return None
@@ -710,10 +752,40 @@ try:
     import gta2yt   # YouTube app: GET /yt (read-only)
 except Exception:
     gta2yt = None
+try:
+    import gta2notify   # Action Center: GET /qs, GET /notify (read-only)
+except Exception:
+    gta2notify = None
 if gta2apps and gta2apps.handle(meth, path, query, send):
     pass
 elif gta2yt and gta2yt.handle(meth, path, query, send):
     pass
+elif gta2notify and gta2notify.handle(meth, path, query, send):
+    pass
+elif path == '/kiosk' and peer_lan():   # kiosk settings from the web UI: GET state, POST {url, autostart, action: show|stop}
+    if meth == 'POST':
+        try: b = json.loads(sys.stdin.read(int(hdr.get('content-length', '0') or 0)) or '{}')
+        except ValueError: b = {}
+        u = str(b.get('url', '')).strip()
+        if u and (not u.startswith(('http://', 'https://')) or any(c in u for c in '\'"`$\\ ;|<>\n')): u, b = '', {}   # refuse odd URLs
+        if u: open(KCFG + 'kiosk_url', 'w').write(u + '\n')
+        if 'autostart' in b:
+            if b['autostart']: open(KCFG + 'kiosk_autostart', 'w').close()
+            elif os.path.exists(KCFG + 'kiosk_autostart'): os.remove(KCFG + 'kiosk_autostart')
+        os.system('chown -R gta2:gta2 ' + KCFG)
+        if b.get('action') in ('show', 'stop'): subprocess.run(['pkill', '-f', 'surf -F -k'])
+        if b.get('action') == 'show': x('gta2-kiosk')
+        if b.get('action'): time.sleep(1.5)
+    send('200 OK', 'application/json', json.dumps(kiosk_state()))
+elif path == '/desk' and peer_lan():   # LXQt desktop in the browser (Xvnc + noVNC on :6080), started on demand
+    if query.get('stop'): subprocess.run(['systemctl', 'stop', 'gta2-webdesk']); send('200 OK', 'text/plain', 'desktop stopped')
+    else:
+        subprocess.run(['systemctl', 'start', 'gta2-webdesk'])
+        for _ in range(40):
+            if subprocess.run(['ss', '-ltn', 'sport = :6080'], capture_output=True, text=True).stdout.count('LISTEN'): break
+            time.sleep(0.25)
+        h = (hdr.get('host', '') or '127.0.0.1').rsplit(':', 1)[0]
+        send('302 Found', 'text/plain', '', 'Location: http://%s:6080/vnc.html?autoconnect=1&resize=remote&reconnect=1&path=websockify\r\n' % h)
 elif path == '/ctl' and meth == 'POST':
     try:
         body = json.loads(sys.stdin.read(int(hdr.get('content-length', '0') or 0)) or '{}')
@@ -722,8 +794,6 @@ elif path == '/ctl' and meth == 'POST':
         res = None
     if res is None: send('403 Forbidden', 'text/plain', 'no')
     else: send('200 OK', 'application/json', json.dumps(res))
-elif path == '/classic':
-    send('200 OK', 'text/html; charset=utf-8', PAGE)
 elif path in ('/', '/index.html') and os.path.exists(HOME):
     send('200 OK', 'text/html; charset=utf-8', open(HOME, 'rb').read())
 elif path == '/live':   # cheap: just the two daemon files, for the 2 s refresh
@@ -742,6 +812,14 @@ elif path == '/detail':   # read-only breakdown for one home tile (key validated
     else: send('404 Not Found', 'text/plain', 'unknown')
 elif path == '/api':
     send('200 OK', 'application/json', json.dumps(api()), 'Access-Control-Allow-Origin: *\r\n')
+elif path == '/wallpapers':   # metro-shell: Start/lock background choices (absolute paths, images only)
+    L = []
+    for d in ('/home/gta2/Pictures', '/usr/share/backgrounds', '/usr/share/metro-shell/wallpapers', SHARE):
+        for root, dirs, files in os.walk(d):
+            L += [os.path.join(root, f) for f in sorted(files) if f.lower().endswith(('.jpg', '.jpeg', '.png', '.webp'))]
+            if root.count('/') - d.count('/') >= 1: dirs[:] = []
+            if len(L) > 60: break
+    send('200 OK', 'application/json', json.dumps(L[:60]))
 elif path == '/wallpaper':
     p = wallpaper()
     if p:

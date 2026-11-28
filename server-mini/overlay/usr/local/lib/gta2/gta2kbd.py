@@ -66,11 +66,23 @@ state = {'shown': False, 'v': 0}
 cond = threading.Condition()
 
 
+DOCK = {'done': False}
+
+
+def dockify():  # once: make the keyboard a matchbox dock so app windows shrink above it (same trick as gta2-navbar)
+    time.sleep(0.5)
+    subprocess.call(['sh', '-c', 'W=$(xdotool search --name "^gta2-kbd$" | head -1); [ -n "$W" ] || exit 1; '
+        'Y=$(xdotool getwindowgeometry $W | sed -n "s/.*Position: [0-9]*,\\([0-9]*\\).*/\\1/p"); '
+        'xdotool windowunmap --sync $W; xprop -id $W -f _NET_WM_WINDOW_TYPE 32a -set _NET_WM_WINDOW_TYPE _NET_WM_WINDOW_TYPE_DOCK; '
+        'xdotool windowmap --sync $W; xdotool windowmove $W 0 $Y'])
+
+
 def set_shown(s):
     with cond:
         if s is None: s = not state['shown']
         if s != state['shown']:
             state['shown'] = s; state['v'] += 1; cond.notify_all()
+            if s and not DOCK['done']: DOCK['done'] = True; threading.Thread(target=dockify, daemon=True).start()
 
 
 class H(BaseHTTPRequestHandler):

@@ -3,7 +3,7 @@
 #   POWER screen off/on   VOL+/- brightness   HOME back to the home page (closes VNC, Moonlight, terminal, keyboard)
 #   BACK back / Esc       RECENTS on-screen keyboard
 #   gta2-keys --screen-off   ask the running instance to turn the screen off (used by the web Settings)
-import os, sys, struct, glob, select, subprocess, signal, time, json
+import os, re, sys, struct, glob, select, subprocess, signal, time, json
 PIDF = '/tmp/gta2-keys.pid'
 NAV = '/tmp/gta2-nav.cmd'   # on-screen navbar (gta2-navbar) and scripts: 'home' / 'back' / 'keyboard'
 for _f in ('--home', '--back', '--keyboard'):
@@ -41,6 +41,13 @@ def screen(on):
     if on:
         sh('xset', '+dpms'); sh('xset', 'dpms', 'force', 'on'); bl(st['saved'] or MAX // 2)
         sh('sudo', '-n', '/usr/local/sbin/gta2-60hz')   # screen on re-runs the mode set: keep 60 Hz
+        if not os.path.exists(DESKTOP_FLAG):   # lock screen: remember the app on top, raise the home, it shows the lock
+            a = out('xdotool getactivewindow')
+            try: open('/tmp/gta2-lock.prev', 'w').write(a if a.isdigit() and not out('xdotool getwindowname %s' % a).startswith('gta2-') else '')
+            except OSError: pass
+            try: open('/tmp/gta2-home.cmd', 'w').write('lock %f\n' % time.time())
+            except OSError: pass
+            sh('xdotool', 'search', '--name', '^gta2-home$', 'windowactivate')
     else:
         st['saved'] = bl(); bl(0); sh('xset', '+dpms'); sh('xset', 'dpms', 'force', 'off')
     st['on'] = on; st['last'] = time.time()
@@ -74,7 +81,7 @@ def home():
     sh('curl', '-s', '-m1', '127.0.0.1:8097/hide')
     sh('pkill', '-x', 'matchbox-keyboa')
     open('/tmp/gta2-recents.cmd', 'w').write('hide %f\n' % time.time())
-    if sh('pgrep', '-f', 'home-qml/Main.qml') == 0:  # native QML home: close web pages too, tell it to reset
+    if sh('pgrep', '-f', 'home-qml/Main.qml -- *$|metro-shell/shell/Shell.qml') == 0:  # native QML home: close web pages too, tell it to reset
         open('/tmp/gta2-home.cmd', 'w').write('home %f\n' % time.time())
         sh('xdotool', 'search', '--name', '^gta2-home$', 'windowactivate'); return
     if os.path.exists('/tmp/gta2-web.pid') and sh('pkill', '-USR1', '-f', 'bin/gta2-web') == 0:
@@ -87,6 +94,8 @@ def home():
 
 def back():
     a = out('xdotool getactivewindow getwindowclassname').lower()
+    if re.match(r'^gta2-(home|navbar|shell)$', out('xdotool getactivewindow getwindowname')):   # metro-shell: Start closes its own top layer
+        open('/tmp/gta2-home.cmd', 'w').write('back %f\n' % time.time()); return
     if 'gta2' in a or 'net.gta2.web' in a: sh('pkill', '-USR2', '-f', 'bin/gta2-web')
     elif 'surf' in a: sh('xdotool', 'key', 'ctrl+h')   # surf: history back
     else: sh('xdotool', 'key', 'Escape')
