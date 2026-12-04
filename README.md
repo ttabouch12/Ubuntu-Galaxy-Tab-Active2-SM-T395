@@ -1,5 +1,7 @@
 # Ubuntu for the Galaxy Tab Active2 LTE (SM-T395, Exynos 7870)
 
+[![Support me on Ko-fi](https://img.shields.io/badge/Support%20me-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white&style=for-the-badge)](https://ko-fi.com/ttabouch12)
+
 **Give an old rugged tablet a second life as a tiny home server with a touch screen.**
 
 The Samsung Galaxy Tab Active2 (2017) is stuck on Android 9 and too slow for today's apps. But it is a fanless
@@ -159,3 +161,10 @@ Install steps, status and the porting notes are in [`ubuntu-touch/README.md`](ub
 
 No Samsung firmware or proprietary blobs are in this repo. Wi-Fi firmware and board data are read from the
 tablet's own vendor partition at runtime.
+
+## ☕ Support
+
+This project is free and always will be. If it saved you time, or gave an old device a second life,
+you can buy me a coffee. It's completely optional: stars, bug reports and pull requests help just as much.
+
+<a href="https://ko-fi.com/ttabouch12"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi" height="36"></a>
